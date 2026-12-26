@@ -780,7 +780,23 @@ def push_checkpoint(
     if file_path.endswith(".pt") and zipfile.is_zipfile(file_path):
         _canonicalize_pt_zip(file_path)
 
-    if not zipfile.is_zipfile(file_path):
+    if file_path.endswith(".safetensors"):
+        import json as _json, struct as _struct
+        _st_ok = False
+        try:
+            with open(file_path, "rb") as _f:
+                _hl_raw = _f.read(8)
+                if len(_hl_raw) == 8:
+                    _hl = _struct.unpack("<Q", _hl_raw)[0]
+                    if 2 <= _hl <= 100 * 1024 * 1024:
+                        _hdr = _json.loads(_f.read(_hl).decode("utf-8"))
+                        _st_ok = isinstance(_hdr, dict) and len(_hdr) > 0
+        except Exception:
+            _st_ok = False
+        if not _st_ok:
+            print(f"⚠️ [cloud_sync] Pre-upload verification failed: {file_path} is not a valid safetensors file. Aborting push.")
+            return False
+    elif not zipfile.is_zipfile(file_path):
         print(f"⚠️ [cloud_sync] Pre-upload verification failed: {file_path} is not a valid zip archive. Aborting push.")
         if ".upload." in file_path and os.path.exists(file_path):
             try:
