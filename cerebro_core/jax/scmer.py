@@ -122,13 +122,18 @@ def scmer_loss(
     pair_j: jnp.ndarray,
     margin: float = 0.12,
     eps: float = 1e-6,
+    center: bool = True,
 ) -> jnp.ndarray:
     """
     Evaluates the Selective Cosine-Margin Embedding Regularization loss:
     R_cos = (1 / 2K) * sum_{k=1}^K [max(0, cos(u_{i_k}, u_{j_k}) - m)]^2
+
+    When `center=False`, measures raw uncentered cosine similarity so all tokens
+    cannot drift together along a shared mean cone without incurring penalty.
     """
-    vocab_mean = compute_vocab_centroid(W)
-    X = W[sampled_indices].astype(jnp.float32) - vocab_mean
+    X = W[sampled_indices].astype(jnp.float32)
+    if center:
+        X = X - compute_vocab_centroid(W)
     U, _ = normalize_embeddings_stabilized(X, eps=eps)
     ui = U[pair_i]
     uj = U[pair_j]
