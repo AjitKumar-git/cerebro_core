@@ -1136,7 +1136,7 @@ class AutoTuner:
                         break
         finally:
             try:
-                from autotune.adapters.v5 import clear_v5_adapter_cache
+                from cerebro_core.autotune.adapters.v5 import clear_v5_adapter_cache
                 clear_v5_adapter_cache()
             except Exception:
                 pass

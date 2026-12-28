@@ -12,8 +12,8 @@ import os
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-import autotune
-from autotune import (
+import cerebro_core.autotune as autotune
+from cerebro_core.autotune import (
     AutoTuner,
     TuneObjective,
     HardwareConfigCache,
@@ -22,16 +22,16 @@ from autotune import (
     extract_architecture_signature,
     score_benchmark_result as _score_benchmark_result,
 )
-from autotune.hardware import (
+from cerebro_core.autotune.hardware import (
     get_hardware_info as _autotune_get_hw,
     resolve_jax_compute_dtype as _autotune_resolve_dtype,
 )
-from autotune.search import generate_vram_maximizing_candidates as _autotune_gen_candidates
-from autotune.cache import (
+from cerebro_core.autotune.search import generate_vram_maximizing_candidates as _autotune_gen_candidates
+from cerebro_core.autotune.cache import (
     load_local_hardware_config as _autotune_load_cache,
     save_local_hardware_config as _autotune_save_cache,
 )
-from autotune.adapters.v5 import benchmark_v5_model
+from cerebro_core.autotune.adapters.v5 import benchmark_v5_model
 
 
 # Re-export module-level bindings for direct monkeypatching and unittest mocking
@@ -202,7 +202,7 @@ def auto_tune_environment(
     )
 
 
-from autotune.fallback import (
+from cerebro_core.autotune.fallback import (
     is_oom_error,
     compute_fallback_batch_size,
     adjust_gradient_accumulation,
