@@ -545,18 +545,33 @@ def pull_checkpoint(
                     os.remove(tmp_dest)
                 return False
 
-            # Always verify ZIP CRC integrity (not only when is_zipfile() returns False)
-            try:
-                if not zipfile.is_zipfile(tmp_dest):
-                    raise zipfile.BadZipFile("Not a valid ZIP archive")
-                with zipfile.ZipFile(tmp_dest, "r") as z_check:
-                    bad_member = z_check.testzip()
-                    if bad_member is not None:
-                        raise zipfile.BadZipFile(f"Corrupted member CRC: {bad_member}")
-            except Exception as z_ex:
-                print(f"\n⚠️ [cloud_sync] Checkpoint failed ZIP CRC integrity check ({z_ex}). Discarding.")
-                os.remove(tmp_dest)
-                return False
+            # Verify integrity: accept valid raw `.safetensors` (even when saved as `*.pt`)
+            # OR valid ZIP archive (`.pt` / `.safetensors.zip`) with full CRC check.
+            _is_safetensors_ok = False
+            if local_dest.endswith(".safetensors") or not zipfile.is_zipfile(tmp_dest):
+                try:
+                    _sz = os.path.getsize(tmp_dest)
+                    if _sz >= 10:
+                        with open(tmp_dest, "rb") as _sf:
+                            _hl = int.from_bytes(_sf.read(8), "little")
+                            if 0 < _hl and 8 + _hl <= _sz:
+                                _hdr = json.loads(_sf.read(_hl).decode("utf-8"))
+                                _is_safetensors_ok = isinstance(_hdr, dict) and len(_hdr) > 0
+                except Exception:
+                    _is_safetensors_ok = False
+
+            if not _is_safetensors_ok:
+                try:
+                    if not zipfile.is_zipfile(tmp_dest):
+                        raise zipfile.BadZipFile("Not a valid ZIP archive or safetensors file")
+                    with zipfile.ZipFile(tmp_dest, "r") as z_check:
+                        bad_member = z_check.testzip()
+                        if bad_member is not None:
+                            raise zipfile.BadZipFile(f"Corrupted member CRC: {bad_member}")
+                except Exception as z_ex:
+                    print(f"\n⚠️ [cloud_sync] Checkpoint failed integrity check ({z_ex}). Discarding.")
+                    os.remove(tmp_dest)
+                    return False
 
             os.replace(tmp_dest, local_dest)
             dt = time.time() - t0
