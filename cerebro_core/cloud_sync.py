@@ -556,7 +556,12 @@ def pull_checkpoint(
                             _hl = int.from_bytes(_sf.read(8), "little")
                             if 0 < _hl and 8 + _hl <= _sz:
                                 _hdr = json.loads(_sf.read(_hl).decode("utf-8"))
-                                _is_safetensors_ok = isinstance(_hdr, dict) and len(_hdr) > 0
+                                if isinstance(_hdr, dict) and len(_hdr) > 0:
+                                    _max_end = max(
+                                        (int(v["data_offsets"][1]) for k, v in _hdr.items() if k != "__metadata__" and isinstance(v, dict) and "data_offsets" in v),
+                                        default=0,
+                                    )
+                                    _is_safetensors_ok = (8 + _hl + _max_end) <= _sz
                 except Exception:
                     _is_safetensors_ok = False
 

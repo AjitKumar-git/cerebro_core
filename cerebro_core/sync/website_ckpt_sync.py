@@ -129,6 +129,11 @@ def _read_bare_bf16_safetensors(path: str) -> Tuple[Dict[str, np.ndarray], Dict[
         shape = tuple(int(d) for d in info["shape"])
         start, end = int(info["data_offsets"][0]), int(info["data_offsets"][1])
         buf = data[start:end]
+        if len(buf) != (end - start):
+            raise ValueError(
+                f"Truncated safetensors tensor {key!r}: got {len(buf)} bytes, expected {end - start} "
+                f"(file may be incomplete on remote storage)"
+            )
         if st_dtype == "BF16":
             tensors[key] = _bf16_bytes_to_f32(buf, shape)
         elif st_dtype == "F32":
