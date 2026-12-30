@@ -336,7 +336,7 @@ def main():
     parser.add_argument("--export-json", type=str, default=None, help="Optional path to save lm_eval results JSON")
     args = parser.parse_args()
 
-    ckpt_path = os.path.join(REPO_ROOT, args.checkpoint) if not os.path.isabs(args.checkpoint) else args.checkpoint
+    ckpt_path = os.path.abspath(args.checkpoint)
     task_list = [t.strip() for t in args.tasks.split(",") if t.strip()]
     limit: Optional[int] = None if (args.limit is None or args.limit <= 0) else int(args.limit)
 
