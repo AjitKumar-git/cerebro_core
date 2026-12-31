@@ -124,14 +124,33 @@ class V5LogTracker:
         self.win_steps = 0
         self.win_clips = 0
         self.skips = 0
+        self.win_real_tokens = 0
+        self.win_pad_tokens = 0
+        self.cum_real_tokens = int(start_step) * self.tokens_per_step
+        self.cum_pad_tokens = 0
+        self.session_real_tokens = 0
 
-    def record_step(self, *, clipped: bool = False, skipped: bool = False) -> None:
+    def record_step(
+        self,
+        *,
+        clipped: bool = False,
+        skipped: bool = False,
+        real_tokens: Optional[int] = None,
+        pad_tokens: int = 0,
+    ) -> None:
         if skipped:
             self.skips += 1
             return
         self.win_steps += 1
         if clipped:
             self.win_clips += 1
+        rt = int(self.tokens_per_step if real_tokens is None else real_tokens)
+        pt = int(max(0, pad_tokens))
+        self.win_real_tokens += rt
+        self.win_pad_tokens += pt
+        self.cum_real_tokens += rt
+        self.cum_pad_tokens += pt
+        self.session_real_tokens += rt
 
     def format_step(
         self,
@@ -154,13 +173,21 @@ class V5LogTracker:
         ws = max(1, self.win_steps)
         sps = self.win_steps / dt
         step_ms = (dt / ws) * 1000.0
-        tps = (self.win_steps * self.tokens_per_step) / dt
-        wall_avg = ((step - self.start_step) * self.tokens_per_step) / max(1e-6, now - self.t_start)
+        tps = (self.win_real_tokens if self.win_real_tokens > 0 else self.win_steps * self.tokens_per_step) / dt
+        wall_avg = (
+            self.session_real_tokens
+            if self.session_real_tokens > 0
+            else (step - self.start_step) * self.tokens_per_step
+        ) / max(1e-6, now - self.t_start)
         clip_pct = (self.win_clips / ws) * 100.0
+        win_tot = self.win_real_tokens + self.win_pad_tokens
+        pad_pct = (self.win_pad_tokens / win_tot) * 100.0 if win_tot > 0 else 0.0
         self.win_steps = 0
         self.win_clips = 0
+        self.win_real_tokens = 0
+        self.win_pad_tokens = 0
 
-        cum_tok = step * self.tokens_per_step
+        cum_tok = self.cum_real_tokens if (self.session_real_tokens > 0 or self.cum_pad_tokens > 0) else (step * self.tokens_per_step)
         pct = (cum_tok / self.target_tokens) * 100.0
         eta_h = max(0.0, self.target_tokens - cum_tok) / max(wall_avg, 1e-6) / 3600.0
 
@@ -183,7 +210,7 @@ class V5LogTracker:
         return (
             f"[Step {step:6d}/{self.total_steps}] [{phase_tag}] "
             f"RealTok: {cum_tok / 1e9:5.3f}B/{self.target_tokens / 1e9:4.2f}B ({pct:5.2f}%) "
-            f"[Loss: {cum_tok / 1e9:5.3f}B, Prompt: 0.000B | Pad:  0.0%] | ETA: {eta_h:4.1f}h | "
+            f"[Loss: {cum_tok / 1e9:5.3f}B, Prompt: 0.000B | Pad: {pad_pct:4.1f}%] | ETA: {eta_h:4.1f}h | "
             f"Loss: {loss:6.4f} | Steps/s: {sps:5.2f} ({step_ms:6.1f} ms) | Tok/s: {tps:7,.0f} | "
             f"{format_memory_str()}LR: {lr:.2e}{extra_str}"
             f"\n       ↳ [Optimizer Diag] GradNorm: {grad_norm:5.2f} (Clip: {clip_pct:4.1f}%) | "
