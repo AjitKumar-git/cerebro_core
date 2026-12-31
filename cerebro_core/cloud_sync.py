@@ -426,12 +426,34 @@ def select_highest_step_slot(
     return max(candidates, key=lambda item: item[1])
 
 
-def _download_range_chunk(url: str, token: str, start: int, end: int, fd: int, chunk_idx: int) -> int:
-    headers = _build_sync_headers(token, {"Range": f"bytes={start}-{end}"})
+def _download_range_chunk(
+    url: str,
+    token: str,
+    start: int,
+    end: int,
+    fd: int,
+    chunk_idx: int,
+    expected_etag: Optional[str] = None,
+    expected_total: int = 0,
+) -> int:
+    hdr_extra = {"Range": f"bytes={start}-{end}"}
+    if expected_etag:
+        hdr_extra["If-Match"] = expected_etag
+    headers = _build_sync_headers(token, hdr_extra)
     req = urllib.request.Request(url, headers=headers)
     for attempt in range(8):
         try:
             with _safe_urlopen(req, timeout=90) as resp:
+                if expected_etag:
+                    cur_etag = resp.headers.get("ETag")
+                    if cur_etag and cur_etag != expected_etag:
+                        raise RuntimeError(f"Chunk {chunk_idx}: remote ETag changed ({expected_etag} -> {cur_etag})")
+                if expected_total > 0:
+                    cr = resp.headers.get("Content-Range", "")
+                    if "/" in cr:
+                        cur_total = int(cr.split("/")[-1])
+                        if cur_total != expected_total:
+                            raise RuntimeError(f"Chunk {chunk_idx}: remote size changed ({expected_total} -> {cur_total})")
                 data = resp.read()
                 expected = end - start + 1
                 if len(data) != expected:
@@ -439,6 +461,8 @@ def _download_range_chunk(url: str, token: str, start: int, end: int, fd: int, c
                 os.pwrite(fd, data, start)
                 return len(data)
         except Exception as e:
+            if "remote ETag changed" in str(e) or "remote size changed" in str(e) or "412" in str(e):
+                raise e
             if attempt == 7:
                 raise e
             time.sleep(min(10.0, 1.0 * (1.5 ** attempt)))
@@ -452,7 +476,7 @@ def pull_checkpoint(
     url: Optional[str] = None,
     token: Optional[str] = None,
     show_progress: bool = True,
-    num_workers: int = 4,
+    num_workers: int = 1,
 ) -> bool:
     """
     Downloads latest.pt or best.pt for the specified model tier from bioflo.in.
@@ -473,8 +497,9 @@ def pull_checkpoint(
         print(f"🔄 [cloud_sync] Downloading {model_str}{target_type}.pt from {sync_url}...")
         t0 = time.time()
 
-        # Probe total size
+        # Probe total size and ETag (for atomic range-chunk verification)
         total_bytes = 0
+        expected_etag = None
         try:
             probe_req = urllib.request.Request(
                 download_url,
@@ -484,11 +509,15 @@ def pull_checkpoint(
                 cr = p_resp.headers.get("Content-Range", "")
                 if "/" in cr:
                     total_bytes = int(cr.split("/")[-1])
+                expected_etag = p_resp.headers.get("ETag")
         except Exception:
             pass
 
         threaded_success = False
-        if total_bytes > 5 * 1024 * 1024:
+        # Default num_workers=1 uses a single atomic HTTP GET (single server inode,
+        # immune to mid-download checkpoint replacement). Parallel range chunks are
+        # only used when explicitly requested (num_workers > 1) AND ETag is provided.
+        if num_workers > 1 and expected_etag and total_bytes > 5 * 1024 * 1024:
             chunk_size = 8 * 1024 * 1024  # 8 MB chunks to minimize TLS connection churn & avoid SSL reset drops
             ranges = []
             start = 0
@@ -503,7 +532,17 @@ def pull_checkpoint(
                 completed_bytes = 0
                 with ThreadPoolExecutor(max_workers=num_workers) as executor:
                     futures = [
-                        executor.submit(_download_range_chunk, download_url, sync_token, r[0], r[1], fd, idx)
+                        executor.submit(
+                            _download_range_chunk,
+                            download_url,
+                            sync_token,
+                            r[0],
+                            r[1],
+                            fd,
+                            idx,
+                            expected_etag,
+                            total_bytes,
+                        )
                         for idx, r in enumerate(ranges)
                     ]
                     for fut in as_completed(futures):
@@ -562,6 +601,21 @@ def pull_checkpoint(
                                         default=0,
                                     )
                                     _is_safetensors_ok = (8 + _hl + _max_end) <= _sz
+                                    # Reject silently spliced/byte-shifted safetensors via int32 index sanity check
+                                    if _is_safetensors_ok:
+                                        for _ik in ("core.src_indices", "core.dst_indices"):
+                                            _info = _hdr.get(_ik)
+                                            if isinstance(_info, dict) and _info.get("dtype") == "I32":
+                                                _o0, _o1 = int(_info["data_offsets"][0]), int(_info["data_offsets"][1])
+                                                if _o1 > _o0 and (_o1 - _o0) % 4 == 0:
+                                                    _sf.seek(8 + _hl + _o0)
+                                                    _raw_i = _sf.read(_o1 - _o0)
+                                                    import struct as _st
+                                                    _vals = _st.unpack(f"<{len(_raw_i)//4}i", _raw_i)
+                                                    if any(v < 0 or v > 1024 for v in _vals):
+                                                        print(f"\n⚠️ [cloud_sync] Detected byte-shifted/corrupted {_ik} in downloaded safetensors. Discarding.")
+                                                        _is_safetensors_ok = False
+                                                        break
                 except Exception:
                     _is_safetensors_ok = False
 
