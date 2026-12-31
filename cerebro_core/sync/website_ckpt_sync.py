@@ -147,6 +147,22 @@ def _read_bare_bf16_safetensors(path: str) -> Tuple[Dict[str, np.ndarray], Dict[
     return tensors, metadata
 
 
+def _validate_checkpoint_tensors(tensors: Dict[str, Any], loss: float) -> Tuple[bool, str]:
+    """Fail-closed guard preventing corrupted/NaN/shifted weights from overwriting a good checkpoint."""
+    if not np.isfinite(float(loss)):
+        return False, f"non-finite loss ({loss})"
+    for key, val in tensors.items():
+        arr = np.asarray(val)
+        if np.issubdtype(arr.dtype, np.floating) or str(arr.dtype) == "bfloat16":
+            if not bool(np.all(np.isfinite(arr.astype(np.float32)))):
+                return False, f"NaN/Inf detected in tensor '{key}'"
+        elif key in ("core.src_indices", "core.dst_indices"):
+            iv = arr.astype(np.int64)
+            if iv.size > 0 and (int(iv.min()) < 0 or int(iv.max()) > 1024):
+                return False, f"corrupted/shifted index buffer '{key}' ([{int(iv.min())}..{int(iv.max())}])"
+    return True, "ok"
+
+
 def save_and_push_ckpt(
     tensors: Dict[str, Any],
     *,
@@ -164,6 +180,13 @@ def save_and_push_ckpt(
 ) -> Tuple[str, Optional[threading.Thread]]:
     """Save any model tensor dict as bare `BF16` `.safetensors` and push to `bioflo.in`."""
     local_path = os.path.join(local_dir, f"{model_name}_{target_type}_bare_bf16.safetensors")
+    ok, reason = _validate_checkpoint_tensors(tensors, loss)
+    if not ok:
+        print(
+            f"⚠️ [ckpt_sync] Corrupt guard blocked save/push for {model_name} step {int(step):,}: "
+            f"{reason}. Keeping previous good checkpoint untouched."
+        )
+        return local_path, None
     meta: Dict[str, Any] = dict(metadata) if metadata else {}
     meta.update({"step": int(step), "loss": float(loss), "model": str(model_name)})
 

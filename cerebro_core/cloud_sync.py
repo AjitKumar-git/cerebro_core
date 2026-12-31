@@ -865,6 +865,19 @@ def push_checkpoint(
                     if 2 <= _hl <= 100 * 1024 * 1024:
                         _hdr = _json.loads(_f.read(_hl).decode("utf-8"))
                         _st_ok = isinstance(_hdr, dict) and len(_hdr) > 0
+                        if _st_ok:
+                            for _ik in ("core.src_indices", "core.dst_indices"):
+                                _info = _hdr.get(_ik)
+                                if isinstance(_info, dict) and _info.get("dtype") == "I32":
+                                    _o0, _o1 = int(_info["data_offsets"][0]), int(_info["data_offsets"][1])
+                                    if _o1 > _o0 and (_o1 - _o0) % 4 == 0:
+                                        _f.seek(8 + _hl + _o0)
+                                        _raw_i = _f.read(_o1 - _o0)
+                                        _vals = _struct.unpack(f"<{len(_raw_i)//4}i", _raw_i)
+                                        if any(v < 0 or v > 1024 for v in _vals):
+                                            print(f"⚠️ [cloud_sync] Pre-upload splice/corruption detected in {_ik}. Aborting push.")
+                                            _st_ok = False
+                                            break
         except Exception:
             _st_ok = False
         if not _st_ok:
