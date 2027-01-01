@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
 import queue
 import shutil
@@ -497,9 +498,10 @@ def pull_checkpoint(
         print(f"🔄 [cloud_sync] Downloading {model_str}{target_type}.pt from {sync_url}...")
         t0 = time.time()
 
-        # Probe total size and ETag (for atomic range-chunk verification)
+        # Probe total size, ETag, and optional X-Cerebro-MD5
         total_bytes = 0
         expected_etag = None
+        expected_md5 = None
         try:
             probe_req = urllib.request.Request(
                 download_url,
@@ -510,6 +512,7 @@ def pull_checkpoint(
                 if "/" in cr:
                     total_bytes = int(cr.split("/")[-1])
                 expected_etag = p_resp.headers.get("ETag")
+                expected_md5 = (p_resp.headers.get("X-Cerebro-MD5") or "").strip().lower() or None
         except Exception:
             pass
 
@@ -601,8 +604,9 @@ def pull_checkpoint(
                                         default=0,
                                     )
                                     _is_safetensors_ok = (8 + _hl + _max_end) <= _sz
-                                    # Reject silently spliced/byte-shifted safetensors via int32 index sanity check
+                                    # Reject silently spliced/byte-shifted safetensors via int32 index & motor scalar checks
                                     if _is_safetensors_ok:
+                                        import struct as _st
                                         for _ik in ("core.src_indices", "core.dst_indices"):
                                             _info = _hdr.get(_ik)
                                             if isinstance(_info, dict) and _info.get("dtype") == "I32":
@@ -610,12 +614,42 @@ def pull_checkpoint(
                                                 if _o1 > _o0 and (_o1 - _o0) % 4 == 0:
                                                     _sf.seek(8 + _hl + _o0)
                                                     _raw_i = _sf.read(_o1 - _o0)
-                                                    import struct as _st
                                                     _vals = _st.unpack(f"<{len(_raw_i)//4}i", _raw_i)
                                                     if any(v < 0 or v > 1024 for v in _vals):
                                                         print(f"\n⚠️ [cloud_sync] Detected byte-shifted/corrupted {_ik} in downloaded safetensors. Discarding.")
                                                         _is_safetensors_ok = False
                                                         break
+                                    if _is_safetensors_ok:
+                                        _scalar_bounds = {
+                                            "motor.phase_scale": (0.1, 10.0),
+                                            "motor.plan_decay": (0.01, 1.5),
+                                            "motor.refractory_decay": (0.01, 1.5),
+                                            "motor.temperature_scale": (0.05, 10.0),
+                                        }
+                                        for _sk, (_lo, _hi) in _scalar_bounds.items():
+                                            _si = _hdr.get(_sk)
+                                            if isinstance(_si, dict) and _si.get("dtype") == "BF16":
+                                                _o0, _o1 = int(_si["data_offsets"][0]), int(_si["data_offsets"][1])
+                                                if _o1 - _o0 == 2:
+                                                    _sf.seek(8 + _hl + _o0)
+                                                    _u16 = _st.unpack("<H", _sf.read(2))[0]
+                                                    _fv = _st.unpack("<f", _st.pack("<I", _u16 << 16))[0]
+                                                    if not (math.isfinite(_fv) and _lo <= _fv <= _hi):
+                                                        print(f"\n⚠️ [cloud_sync] Detected byte-shifted scalar {_sk}={_fv:.5f} (expected [{_lo}, {_hi}]). Discarding.")
+                                                        _is_safetensors_ok = False
+                                                        break
+                                    if _is_safetensors_ok and expected_md5:
+                                        import hashlib as _hlb
+                                        _h = _hlb.md5()
+                                        with open(tmp_dest, "rb") as _mf:
+                                            while True:
+                                                _blk = _mf.read(4 * 1024 * 1024)
+                                                if not _blk:
+                                                    break
+                                                _h.update(_blk)
+                                        if _h.hexdigest().lower() != expected_md5:
+                                            print(f"\n⚠️ [cloud_sync] MD5 mismatch ({_h.hexdigest()} != {expected_md5}). Discarding.")
+                                            _is_safetensors_ok = False
                 except Exception:
                     _is_safetensors_ok = False
 
@@ -876,6 +910,24 @@ def push_checkpoint(
                                         _vals = _struct.unpack(f"<{len(_raw_i)//4}i", _raw_i)
                                         if any(v < 0 or v > 1024 for v in _vals):
                                             print(f"⚠️ [cloud_sync] Pre-upload splice/corruption detected in {_ik}. Aborting push.")
+                                            _st_ok = False
+                                            break
+                        if _st_ok:
+                            for _sk, (_lo, _hi) in {
+                                "motor.phase_scale": (0.1, 10.0),
+                                "motor.plan_decay": (0.01, 1.5),
+                                "motor.refractory_decay": (0.01, 1.5),
+                                "motor.temperature_scale": (0.05, 10.0),
+                            }.items():
+                                _si = _hdr.get(_sk)
+                                if isinstance(_si, dict) and _si.get("dtype") == "BF16":
+                                    _o0, _o1 = int(_si["data_offsets"][0]), int(_si["data_offsets"][1])
+                                    if _o1 - _o0 == 2:
+                                        _f.seek(8 + _hl + _o0)
+                                        _u16 = _struct.unpack("<H", _f.read(2))[0]
+                                        _fv = _struct.unpack("<f", _struct.pack("<I", _u16 << 16))[0]
+                                        if not (math.isfinite(_fv) and _lo <= _fv <= _hi):
+                                            print(f"⚠️ [cloud_sync] Pre-upload byte-shifted scalar {_sk}={_fv:.5f}. Aborting push.")
                                             _st_ok = False
                                             break
         except Exception:
