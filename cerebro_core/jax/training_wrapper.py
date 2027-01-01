@@ -113,6 +113,7 @@ class V5LogTracker:
         start_step: int = 0,
         scmer_lambda: float = 0.05,
         scmer_margin: float = 0.12,
+        initial_real_tokens: Optional[int] = None,
     ) -> None:
         self.total_steps = max(1, int(total_steps))
         self.target_tokens = max(1, int(target_tokens))
@@ -126,7 +127,12 @@ class V5LogTracker:
         self.skips = 0
         self.win_real_tokens = 0
         self.win_pad_tokens = 0
-        self.cum_real_tokens = int(start_step) * self.tokens_per_step
+        self._has_initial_real_tokens = initial_real_tokens is not None
+        self.cum_real_tokens = (
+            int(initial_real_tokens)
+            if initial_real_tokens is not None
+            else int(start_step) * self.tokens_per_step
+        )
         self.cum_pad_tokens = 0
         self.session_real_tokens = 0
 
@@ -187,7 +193,11 @@ class V5LogTracker:
         self.win_real_tokens = 0
         self.win_pad_tokens = 0
 
-        cum_tok = self.cum_real_tokens if (self.session_real_tokens > 0 or self.cum_pad_tokens > 0) else (step * self.tokens_per_step)
+        cum_tok = (
+            self.cum_real_tokens
+            if (self._has_initial_real_tokens or self.session_real_tokens > 0 or self.cum_pad_tokens > 0)
+            else (step * self.tokens_per_step)
+        )
         pct = (cum_tok / self.target_tokens) * 100.0
         eta_h = max(0.0, self.target_tokens - cum_tok) / max(wall_avg, 1e-6) / 3600.0
 
