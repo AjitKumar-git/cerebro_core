@@ -834,6 +834,8 @@ def _upload_single_chunk(
                 status = res_data.get("status")
                 if status not in ("chunk_saved", "complete", "completed", "already_completed", "in_progress"):
                     raise RuntimeError(f"Server rejected chunk {chunk_idx}: {res_data}")
+                if chunk_idx == total_chunks - 1 and status not in ("complete", "completed", "already_completed"):
+                    raise RuntimeError(f"Final chunk {chunk_idx} did not complete assembly (status={status!r}, resp={res_data})")
                 return len(chunk_data)
         except urllib.error.HTTPError as he:
             err_detail = ""
