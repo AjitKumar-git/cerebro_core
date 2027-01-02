@@ -565,7 +565,10 @@ def make_handler(default_model: str, tpu_name: str, zone: str, log_path: str):
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
                 return
 
             if parsed.path == "/api/state":
@@ -609,7 +612,10 @@ def make_handler(default_model: str, tpu_name: str, zone: str, log_path: str):
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
-                self.wfile.write(payload)
+                try:
+                    self.wfile.write(payload)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
                 return
 
             self.send_response(404)

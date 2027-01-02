@@ -163,6 +163,10 @@ def _validate_checkpoint_tensors(tensors: Dict[str, Any], loss: float) -> Tuple[
     return True, "ok"
 
 
+_ACTIVE_UPLOADS: Dict[Tuple[str, str], threading.Thread] = {}
+_ACTIVE_UPLOADS_LOCK = threading.Lock()
+
+
 def save_and_push_ckpt(
     tensors: Dict[str, Any],
     *,
@@ -196,16 +200,55 @@ def save_and_push_ckpt(
 
     resolved_token = token if token is not None else get_sync_token()
     if async_push:
-        th = push_checkpoint_async(
-            file_path=local_path,
-            step=int(step),
-            loss=float(loss),
-            target_type=target_type,
-            model=model_name,
-            source_node=source_node,
-            url=url,
-            token=resolved_token or None,
+        slot_key = (str(model_name), str(target_type))
+        with _ACTIVE_UPLOADS_LOCK:
+            prev_th = _ACTIVE_UPLOADS.get(slot_key)
+            if prev_th is not None and prev_th.is_alive():
+                print(
+                    f"ℹ️ [ckpt_sync] Skipping overlapping upload for [{model_name}] {target_type}.pt "
+                    f"step {int(step):,} (previous upload still in progress; local save complete)."
+                )
+                return local_path, prev_th
+
+        # Pin an immutable hardlink snapshot so subsequent local saves never splice bytes mid-upload
+        snap_path = os.path.join(local_dir, f"{model_name}_{target_type}_upload_{int(step)}.safetensors")
+        try:
+            if os.path.exists(snap_path):
+                os.unlink(snap_path)
+            os.link(local_path, snap_path)
+            upload_path = snap_path
+            cleanup_snap = True
+        except OSError:
+            upload_path = local_path
+            cleanup_snap = False
+
+        def _run_upload() -> None:
+            try:
+                push_checkpoint(
+                    file_path=upload_path,
+                    step=int(step),
+                    loss=float(loss),
+                    target_type=target_type,
+                    model=model_name,
+                    source_node=source_node,
+                    url=url,
+                    token=resolved_token or None,
+                )
+            finally:
+                if cleanup_snap:
+                    try:
+                        os.unlink(snap_path)
+                    except OSError:
+                        pass
+
+        th = threading.Thread(
+            target=_run_upload,
+            daemon=True,
+            name=f"ckpt_upload_{model_name}_{int(step)}",
         )
+        with _ACTIVE_UPLOADS_LOCK:
+            _ACTIVE_UPLOADS[slot_key] = th
+        th.start()
         return local_path, th
 
     push_checkpoint(
