@@ -101,8 +101,8 @@ def _get_shm_mb(shm_path: str = "/dev/shm") -> Optional[float]:
         if os.path.exists(shm_path):
             st = os.statvfs(shm_path)
             return (float(st.f_blocks) * float(st.f_frsize)) / (1024.0 * 1024.0)
-    except Exception:
-        pass
+    except OSError:
+        return None
     return None
 
 
@@ -204,8 +204,8 @@ def run_device_rendezvous_barrier(
         if jax.process_count() > 1:
             from jax.experimental import multihost_utils
             multihost_utils.sync_global_devices("cerebro_v5_pre_compile_rendezvous")
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"⚠️ [rendezvous] multihost sync skipped: {exc}")
 
     t0 = time.perf_counter()
     if mode in ("spmd", "fsdp") and mesh is not None:
@@ -325,8 +325,8 @@ def acquire_multidevice_clique_or_fallback(
                 )
             try:
                 jax.clear_caches()
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"⚠️ [rendezvous] jax.clear_caches() failed: {exc}")
             if attempt < max_retries:
                 time.sleep(float(retry_delay_sec) * (1.5 ** (attempt - 1)))
 

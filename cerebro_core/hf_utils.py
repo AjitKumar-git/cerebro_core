@@ -13,8 +13,11 @@ Robustly resolves and verifies Hugging Face API tokens across environments:
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 
 def _clean_token(val: Optional[str]) -> Optional[str]:
@@ -43,8 +46,8 @@ def _read_token_from_env_file(filepath: str) -> Optional[str]:
                         cleaned = _clean_token(candidate)
                         if cleaned:
                             return cleaned
-    except Exception:
-        pass
+    except OSError as exc:
+        logger.debug("Failed to read HF token from %s: %s", filepath, exc)
     return None
 
 
@@ -109,8 +112,10 @@ def get_hf_token(explicit_token: Optional[str] = None) -> Optional[str]:
         colab_tok = _clean_token(userdata.get("HF_TOKEN"))
         if colab_tok:
             return colab_tok
-    except Exception:
+    except ImportError:
         pass
+    except Exception as exc:
+        logger.debug("Colab HF_TOKEN lookup failed: %s", exc)
 
     # 4. Kaggle Secrets
     try:
@@ -119,8 +124,10 @@ def get_hf_token(explicit_token: Optional[str] = None) -> Optional[str]:
         kaggle_tok = _clean_token(client.get_secret("HF_TOKEN"))
         if kaggle_tok:
             return kaggle_tok
-    except Exception:
+    except ImportError:
         pass
+    except Exception as exc:
+        logger.debug("Kaggle HF_TOKEN lookup failed: %s", exc)
 
     # 5. Check dotenv files (.env in CWD, repo root, or ~/.env)
     from cerebro_core.model_registry import get_repo_root
@@ -140,8 +147,10 @@ def get_hf_token(explicit_token: Optional[str] = None) -> Optional[str]:
                     cand = _clean_token(vals.get(k))
                     if cand:
                         return cand
-    except Exception:
+    except ImportError:
         pass
+    except OSError as exc:
+        logger.debug("dotenv lookup failed: %s", exc)
 
     # Direct line-by-line fallback
     for p in search_paths:
@@ -155,8 +164,10 @@ def get_hf_token(explicit_token: Optional[str] = None) -> Optional[str]:
         hub_tok = _clean_token(get_token())
         if hub_tok:
             return hub_tok
-    except Exception:
+    except ImportError:
         pass
+    except Exception as exc:
+        logger.debug("huggingface_hub.get_token() failed: %s", exc)
 
     return None
 
@@ -183,8 +194,8 @@ def setup_hf_token(explicit_token: Optional[str] = None, verbose: bool = True) -
         try:
             from huggingface_hub import login
             login(token=token, add_to_git_credential=False)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("huggingface_hub.login() failed: %s", exc)
 
         if verbose:
             print("🔑 Hugging Face Hub token verified and active (token: ***)")

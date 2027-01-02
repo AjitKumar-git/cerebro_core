@@ -1,6 +1,6 @@
 """
 Backward-compatibility alias module.
-Redirects to Selective Cosine-Margin Embedding Regularization (SCMER) in `src.jax.scmer`.
+Redirects to Selective Cosine-Margin Embedding Regularization (SCMER) in `cerebro_core.jax.scmer`.
 """
 
 from cerebro_core.jax.scmer import (

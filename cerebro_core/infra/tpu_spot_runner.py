@@ -337,7 +337,7 @@ def verify_cloud_checkpoint_ready(cfg: RunnerConfig) -> bool:
     """Checks bioflo.in before provisioning when --require-resume is enabled."""
     if not cfg.require_resume:
         return True
-    from src.cloud_sync import check_remote_manifest, select_highest_step_slot
+    from cerebro_core.cloud_sync import check_remote_manifest, select_highest_step_slot
 
     cloud_model = cfg.sync_model or cfg.preset
     resp = check_remote_manifest(model=cloud_model)

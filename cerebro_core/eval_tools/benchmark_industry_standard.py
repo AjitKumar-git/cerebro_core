@@ -58,9 +58,8 @@ import lm_eval
 from lm_eval.api.model import LM
 from lm_eval.utils import make_table
 
-from src.corpus import build_tokenizer, format_stimulus_prompt
-from src.jax.checkpoint import discover_latest_checkpoint
-from src.jax.eval_runtime import JAXCerebroEngine
+from cerebro_core.corpus import build_tokenizer, format_stimulus_prompt
+from cerebro_core.model_registry import get_checkpoint_op, get_eval_engine_cls
 
 DEFAULT_ALL_TASKS = [
     "arc_challenge",
@@ -380,6 +379,8 @@ def run_academic_benchmark_suite(
     tok_dir = os.path.join(REPO_ROOT, "data", "tokenizer")
     tokenizer = build_tokenizer(tok_dir if os.path.exists(tok_dir) else "llama")
 
+    JAXCerebroEngine = get_eval_engine_cls(required=True)
+    assert JAXCerebroEngine is not None
     engine = JAXCerebroEngine.from_checkpoint(
         checkpoint_path,
         default_preset="v6_small",
@@ -502,6 +503,8 @@ def run_academic_benchmark_suite(
 
 def main():
     parser = argparse.ArgumentParser(description="Official Academic Benchmark Battery for CerebroSpheroid V5 (EleutherAI lm-eval)")
+    discover_latest_checkpoint = get_checkpoint_op("discover_latest_checkpoint", required=True)
+    assert discover_latest_checkpoint is not None
     default_ckpt = discover_latest_checkpoint(os.path.join(REPO_ROOT, "checkpoints"))[0] or "checkpoints/v5_micro_latest.safetensors"
     parser.add_argument("--checkpoint", type=str, default=default_ckpt, help="Path to .safetensors, .safetensors.zip, or .pt checkpoint")
     parser.add_argument("--tasks", type=str, default="all", help="Comma-separated lm_eval tasks (e.g. arc_challenge,arc_easy,hellaswag,mmlu,winogrande,openbookqa,gsm8k,all)")

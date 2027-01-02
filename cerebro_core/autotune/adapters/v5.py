@@ -49,12 +49,13 @@ def _resolve_v5_split_strategy(
         return "none"
     if is_tpu or is_gpu:
         try:
-            from src.jax.sharding import should_auto_use_replicated_dp
+            from cerebro_core.jax.sharding import should_auto_use_replicated_dp
             engram_params = 0
             if bool(getattr(config, "use_engram", False)):
                 try:
-                    from src.v6_config import resolve_engram_layout
-                    engram_params = int(resolve_engram_layout(config)["total_params"])
+                    from cerebro_core.model_registry import get_engram_layout_resolver
+                    _resolver = get_engram_layout_resolver()
+                    engram_params = int(_resolver(config)["total_params"]) if _resolver is not None else 1
                 except Exception:
                     engram_params = 1
             if should_auto_use_replicated_dp(
@@ -68,8 +69,8 @@ def _resolve_v5_split_strategy(
                 opt_memory_mode=opt_memory_mode,
             ):
                 return "dp"
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[autotune.v5] Auto DP split check failed, defaulting to shells: {exc}")
         return "shells"
     return "none"
 
@@ -99,9 +100,14 @@ def benchmark_v5_model(
     import jax
     import jax.numpy as jnp
 
-    # Lazy import to prevent coupling the root library with v5 code
-    from src.jax.v6_model import ModelConfigV6, PRESETS_V6, init_params_v6
-    from src.jax.spheroid_optimizer import init_spheroid_opt_state, build_train_step_spheroid
+    # Resolve model adapter hooks from cerebro_core.model_registry (zero direct host-repo imports)
+    from cerebro_core.model_registry import get_init_params_fn, get_model_config_cls, get_presets
+    from cerebro_core.jax.spheroid_optimizer import init_spheroid_opt_state, build_train_step_spheroid
+
+    ModelConfigV6 = get_model_config_cls(required=True)
+    PRESETS_V6 = get_presets(required=True)
+    init_params_v6 = get_init_params_fn(required=True)
+    assert ModelConfigV6 is not None and PRESETS_V6 is not None and init_params_v6 is not None
 
     hw = get_hardware_info()
     is_tpu = hw["is_tpu"]
@@ -153,12 +159,13 @@ def benchmark_v5_model(
         replicated_opt = False
         if replicated_params and use_spmd:
             try:
-                from src.jax.sharding import should_auto_use_replicated_opt
+                from cerebro_core.jax.sharding import should_auto_use_replicated_opt
                 engram_cnt = 0
                 if bool(getattr(config, "use_engram", False)):
                     try:
-                        from src.v6_config import resolve_engram_layout
-                        engram_cnt = int(resolve_engram_layout(config)["total_params"])
+                        from cerebro_core.model_registry import get_engram_layout_resolver
+                        _resolver = get_engram_layout_resolver()
+                        engram_cnt = int(_resolver(config)["total_params"]) if _resolver is not None else 1
                     except Exception:
                         engram_cnt = 1
                 replicated_opt = should_auto_use_replicated_opt(
@@ -241,14 +248,14 @@ def benchmark_v5_model(
         if cache_key in _V5_PARAM_TEMPLATE_CACHE:
             params, buffers, opt_state = _V5_PARAM_TEMPLATE_CACHE[cache_key]
             if use_spmd:
-                from src.jax.sharding import create_v6_mesh, get_mesh_axis_sizes
+                from cerebro_core.jax.sharding import create_v6_mesh, get_mesh_axis_sizes
                 mesh = create_v6_mesh(devices=avail_devices[:num_devices], mp_size=(1 if replicated_params else mp_size), config=config)
                 fsdp_size, _ = get_mesh_axis_sizes(mesh)
         else:
             key = jax.random.PRNGKey(42)
             key, init_key = jax.random.split(key)
             if use_spmd:
-                from src.jax.sharding import (
+                from cerebro_core.jax.sharding import (
                     create_v6_mesh,
                     get_mesh_axis_sizes,
                     init_sharded_params_and_opt_state,
@@ -289,7 +296,7 @@ def benchmark_v5_model(
             train_step_fn = _V5_TRAIN_STEP_CACHE[step_fn_key]
         else:
             if use_spmd and mesh is not None:
-                from src.jax.spheroid_optimizer import build_spmd_train_step_spheroid
+                from cerebro_core.jax.spheroid_optimizer import build_spmd_train_step_spheroid
                 train_step_fn = build_spmd_train_step_spheroid(
                     config=config,
                     buffers=buffers,
@@ -373,7 +380,7 @@ def benchmark_v5_model(
         dummy_prompts = jax.random.randint(prompt_key, (global_batch, prompt_len), 0, config.vocab_size)
         dummy_targets = jax.random.randint(target_key, (global_batch, bench_seq), 0, config.vocab_size)
         if use_spmd and mesh is not None:
-            from src.jax.sharding import get_batch_sharding
+            from cerebro_core.jax.sharding import get_batch_sharding
             b_shard = get_batch_sharding(mesh, ndim=2)
             dummy_prompts = jax.device_put(dummy_prompts, b_shard)
             dummy_targets = jax.device_put(dummy_targets, b_shard)
@@ -442,8 +449,8 @@ def benchmark_v5_model(
                         limit = stats.get("bytes_limit", total_mem_bytes)
                         if limit and limit > 0:
                             vram_utilization_pct = min(100.0, (live_bytes / limit) * 100.0)
-            except Exception:
-                pass
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                vram_utilization_pct = theo_mem.hbm_utilization_pct
 
         return {
             "preset": preset,
@@ -483,8 +490,8 @@ def benchmark_v5_model(
                 import jax
                 clear_v5_adapter_cache()
                 jax.clear_caches()
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[autotune.v5] Cache cleanup skipped: {exc}")
         else:
             status_desc = f"FAIL ({type(e).__name__}: {err_msg[:40]})"
 

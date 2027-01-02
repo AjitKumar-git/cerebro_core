@@ -468,8 +468,8 @@ def _open_hf_stream(
             seed_val = int(shuffle_seed) if shuffle_seed is not None else ((int(time.time() * 1000) ^ os.getpid() ^ (rank * 7919)) & 0x7FFFFFFF)
             try:
                 ds = ds.shuffle(seed=seed_val, buffer_size=int(shuffle_buffer))
-            except Exception:
-                pass
+            except (AttributeError, TypeError, ValueError) as exc:
+                print(f"[elastic_window] Shuffle skipped: {exc}", flush=True)
         return iter(ds)
 
     for attempt in range(max_retries):
@@ -573,8 +573,8 @@ def build_online_dataset_iterator(
                                 d = json.loads(line)
                                 d["_dataset"] = "retrieval_curriculum"
                                 yield d
-                            except Exception:
-                                pass
+                            except (json.JSONDecodeError, ValueError, TypeError) as exc:
+                                print(f"[elastic_window] Skipping malformed retrieval row: {exc}", flush=True)
 
         def _wrapped():
             r_it = _open_retrieval_stream()
@@ -1072,8 +1072,10 @@ def build_online_dataset_iterator(
             chat_thinking_path = os.path.join(os.getcwd(), "data", "chat_thinking_sft_15k.jsonl")
         if not os.path.exists(chat_thinking_path):
             try:
-                from scripts.build_chat_thinking_dataset import build_chat_thinking_dataset
-                build_chat_thinking_dataset()
+                from cerebro_core.model_registry import get_dataset_builder
+                _build_chat = get_dataset_builder("chat_thinking")
+                if _build_chat is not None:
+                    _build_chat()
             except Exception as e:
                 print(f"Notice auto-generating chat thinking dataset: {e}")
 
@@ -1112,10 +1114,12 @@ def build_online_dataset_iterator(
         def _open_local_cyclic_jsonl(filepath: str) -> Iterator[Dict[str, Any]]:
             if not os.path.exists(filepath) and "layman_conversational_cot" in filepath:
                 try:
-                    from scripts.build_layman_sft_dataset import build_layman_dataset
-                    build_layman_dataset()
-                except Exception:
-                    pass
+                    from cerebro_core.model_registry import get_dataset_builder
+                    _build_layman = get_dataset_builder("layman_sft")
+                    if _build_layman is not None:
+                        _build_layman()
+                except Exception as exc:
+                    print(f"[elastic_window] layman dataset build skipped: {exc}", flush=True)
             while True:
                 if os.path.exists(filepath):
                     with open(filepath, "r", encoding="utf-8") as f:
@@ -1139,8 +1143,8 @@ def build_online_dataset_iterator(
             try:
                 import pyarrow as pa
                 pa.default_memory_pool().release_unused()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, RuntimeError):
+                pa = None
 
         def _conversational_gen():
             nonlocal deepsft_it, frontier_it, agentic_it, antisyc_it, deepweb_it, deepsynth_it, deepmath_it, deepcode_it, layman_it
@@ -2197,8 +2201,8 @@ def build_canonical_eval_split(
                         rows.append((q, r))
                     if len(rows) >= batch_size or scan_count >= max_scan:
                         break
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[elastic_window] eval stream read stopped early: {exc}", flush=True)
             finally:
                 del it
                 import gc
@@ -2206,8 +2210,8 @@ def build_canonical_eval_split(
                 try:
                     import pyarrow as pa
                     pa.default_memory_pool().release_unused()
-                except Exception:
-                    pass
+                except (ImportError, AttributeError, RuntimeError):
+                    pa = None
 
         # If online stream provided fewer than batch_size, draw from local validation.parquet
         if len(rows) < batch_size and local_val_tbl is not None:
@@ -2231,8 +2235,8 @@ def build_canonical_eval_split(
                         rows.append((p_txt.strip(), a_txt.strip()))
                         if len(rows) >= batch_size:
                             break
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[elastic_window] eval fallback stream read stopped early: {exc}", flush=True)
 
         # If still fewer than batch_size, draw from embedded high-quality domain fallbacks
         if len(rows) < batch_size and ds_tag in domain_fallbacks:
@@ -2485,8 +2489,8 @@ def build_pretrain_eval_split(
                     est_tokens += max(1, len(s) // 4)
                 if (est_tokens >= int(target_tokens_needed * 1.1) and len(collected_texts) >= min_docs_needed) or scan_count >= max_scan:
                     break
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[elastic_window] pretrain eval stream read stopped early: {exc}", flush=True)
 
         # 2. Local parquets extraction if online stream did not supply enough tokens
         if est_tokens < target_tokens_needed or len(collected_texts) < min_docs_needed:
@@ -2520,8 +2524,8 @@ def build_pretrain_eval_split(
                                         est_tokens += max(1, len(s) // 4)
                                         if est_tokens >= int(target_tokens_needed * 1.1) and len(collected_texts) >= min_docs_needed:
                                             break
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[elastic_window] pretrain eval local fallback stopped early: {exc}", flush=True)
 
         # 3. Authentic embedded fallbacks if still short on tokens or diversity
         if (est_tokens < target_tokens_needed or len(collected_texts) < min_docs_needed) and ds_tag in domain_fallbacks:

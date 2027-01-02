@@ -157,8 +157,8 @@ class MicroBatchSlicer:
                 try:
                     import jax.numpy as jnp
                     return jnp.concatenate([existing, new_data], axis=0)
-                except Exception:
-                    pass
+                except (ImportError, TypeError, ValueError):
+                    return existing
             # Preserve plain Python list batches without silently coercing to NumPy
             if isinstance(existing, list) and isinstance(new_data, list):
                 return existing + new_data
@@ -320,13 +320,13 @@ class TrainingOOMHandler:
             import jax
             if hasattr(jax, "clear_caches"):
                 jax.clear_caches()
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[autotune.fallback] jax.clear_caches skipped: {exc}")
         try:
             import gc
             gc.collect()
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[autotune.fallback] gc.collect skipped: {exc}")
 
     def handle_oom(
         self,

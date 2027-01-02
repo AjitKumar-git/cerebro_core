@@ -36,11 +36,21 @@ CACHE: Dict[str, Any] = {
 
 STEP_RE = re.compile(
     r"\[Step\s+(?P<step>\d+)/(?P<total>\d+)\].*?RealTok:\s*(?P<real_tok>[\d.]+[A-Za-z]?)/(?P<target_tok>[\d.]+[A-Za-z]?)\s*\(\s*(?P<pct>[\d.]+)%\).*?"
+    r"(?:Pad:\s*(?P<pad>[\d.]+%).*?)?"
     r"ETA:\s*(?P<eta>[^\s|]+).*?Loss:\s*(?P<loss>[\d.]+).*?Tok/s:\s*(?P<tok_s>[\d,]+).*?"
     r"Host RSS:\s*(?P<rss>[\d.]+\s*GB).*?HBM:\s*(?P<hbm>[\d.]+/[\d.]+\s*GB).*?LR:\s*(?P<lr>[\deE.+\-]+)"
+    r"(?:.*?C:\s*(?P<cycles>\d+))?"
+    r"(?:.*?DC:\s*(?P<dc>[\d.]+x))?"
+    r"(?:.*?Engram:\s*(?P<engram>\S+))?"
+    r"(?:.*?P:\s*(?P<prefix>\d+))?"
+    r"(?:.*?M:\s*(?P<mod>\w+))?"
+    r"(?:.*?DataMS:\s*(?P<data_ms>[\d.]+))?"
+    r"(?:.*?JEPA:\s*(?P<jepa>[\d.]+))?"
 )
 OPT_RE = re.compile(
     r"GradNorm:\s*(?P<grad>[\d.]+)\s*\(Clip:\s*(?P<clip>[\d.]+%)\).*?Skips:\s*(?P<skips>\d+)"
+    r"(?:.*?SCMER:\s*(?P<scmer>[\d.]+))?"
+    r"(?:.*?WallAvg:\s*(?P<wall_avg>[\d,]+\s*tok/s))?"
 )
 UPLOAD_RE = re.compile(
     r"Uploading:\s*(?P<done>[\d.]+)\s*/\s*(?P<total>[\d.]+)\s*MB\s*\((?P<pct>[\d.]+)%\)\s*\|\s*(?P<speed>[\d.]+\s*MB/s)"
@@ -132,7 +142,7 @@ def fetch_tpu_data(tpu_name: str, zone: str, log_path: str) -> Dict[str, Any]:
 
         if info["state"] == "READY":
             ssh_cmd = (
-                f"ps -eo pid,etime,%cpu,%mem,cmd | grep '[p]ython3.*train_v5_tpu_jax' || echo 'NO_TRAIN_PROC'; "
+                f"ps -eo pid,etime,%cpu,%mem,cmd | grep -E '[p]ython3.*train_v[56]_tpu' || echo 'NO_TRAIN_PROC'; "
                 f"echo '===LOG==='; tail -n 80 {log_path} | tr '\\r' '\\n' | tail -n 45"
             )
             ssh = subprocess.run(
@@ -581,7 +591,15 @@ def make_handler(default_model: str, tpu_name: str, zone: str, log_path: str):
                     tpu = CACHE.get("tpu")
                     tpu_age = now - float((tpu or {}).get("updated") or 0.0)
                 if want_ssh and tpu_age > 15.0:
-                    tpu = fetch_tpu_data(tpu_name, zone, log_path)
+                    fresh_tpu = fetch_tpu_data(tpu_name, zone, log_path)
+                    if fresh_tpu.get("error") and tpu and tpu.get("log"):
+                        # Preserve last good log/parsed metrics across transient SSH/TLS errors
+                        merged = dict(tpu)
+                        merged["error"] = fresh_tpu["error"]
+                        merged["updated"] = fresh_tpu["updated"]
+                        tpu = merged
+                    else:
+                        tpu = fresh_tpu
                     with STATE_LOCK:
                         CACHE["tpu"] = tpu
 
@@ -601,11 +619,11 @@ def make_handler(default_model: str, tpu_name: str, zone: str, log_path: str):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Live GUI monitor for CerebroSpheroid V5 TPU training")
-    parser.add_argument("--model", default="v5_small_midtrain_phase2", help="bioflo.in model slot")
-    parser.add_argument("--tpu-name", default="cerebro-v5e4-p2", help="Cloud TPU VM name (empty to disable SSH)")
-    parser.add_argument("--zone", default="europe-west4-b", help="Cloud TPU VM zone")
-    parser.add_argument("--log-path", default="~/train_v5_small.log", help="Remote log path on TPU VM")
+    parser = argparse.ArgumentParser(description="Live GUI monitor for CerebroSpheroid TPU training (V5/V6)")
+    parser.add_argument("--model", default="v6_micro", help="bioflo.in model slot")
+    parser.add_argument("--tpu-name", default="cerebro-v6-micro-v5e1", help="Cloud TPU VM name (empty to disable SSH)")
+    parser.add_argument("--zone", default="us-east1-c", help="Cloud TPU VM zone")
+    parser.add_argument("--log-path", default="~/cerebro_v6/logs/train_v6_micro.log", help="Remote log path on TPU VM")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
     parser.add_argument("--open-browser", action="store_true", help="Open default browser automatically")
@@ -614,7 +632,7 @@ def main() -> int:
     handler = make_handler(args.model, args.tpu_name, args.zone, args.log_path)
     server = ThreadingHTTPServer((args.host, args.port), handler)
     url = f"http://{args.host}:{args.port}/"
-    print(f"🚀 CerebroSpheroid V5 Training Monitor running at {url}")
+    print(f"🚀 CerebroSpheroid Training Monitor running at {url}")
     print(f"   Model: {args.model} | TPU: {args.tpu_name or 'disabled'} ({args.zone})")
     if args.open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

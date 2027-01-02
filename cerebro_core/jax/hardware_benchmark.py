@@ -28,10 +28,14 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-try:
-    from src.v6_config import ModelConfigV6, PRESETS_V6
-except ImportError:
-    from ..v6_config import ModelConfigV6, PRESETS_V6
+from cerebro_core.model_registry import get_model_config_cls, get_presets
+
+
+def _require_model_config_and_presets() -> Tuple[type, Dict[str, Dict[str, Any]]]:
+    cfg_cls = get_model_config_cls(required=True)
+    presets = get_presets(required=True)
+    assert cfg_cls is not None and presets is not None
+    return cfg_cls, presets
 
 try:
     from autotune.memory import estimate_v5_peak_hbm
@@ -154,11 +158,12 @@ def resolve_accelerator_spec(device_name_or_sig: str) -> Dict[str, Any]:
     return dict(ACCELERATOR_SPECS["tesla_t4"])
 
 
-def resolve_preset_config(preset: str = "v6_micro") -> ModelConfigV6:
-    """Instantiates `ModelConfigV6` for a named preset cleanly."""
+def resolve_preset_config(preset: str = "v6_micro") -> Any:
+    """Instantiates the registered model config class for a named preset cleanly."""
+    cfg_cls, presets = _require_model_config_and_presets()
     norm = "v6_small" if preset in ("tpu_v5e_1", "tpu_v6e_1", "tpu_v6e") else preset
-    cfg_dict = dict(PRESETS_V6.get(norm, PRESETS_V6["v6_small"]))
-    return ModelConfigV6(**cfg_dict)
+    cfg_dict = dict(presets.get(norm, presets.get("v6_small") or next(iter(presets.values()))))
+    return cfg_cls(**cfg_dict)
 
 
 def estimate_v6_parameter_breakdown(config: ModelConfigV6) -> Dict[str, Any]:
@@ -555,8 +560,8 @@ def run_jax_hardware_benchmark(
                 used_b = int(ms.get("bytes_in_use", 0) or 0)
                 peak_b = int(ms.get("peak_bytes_in_use", used_b) or used_b)
                 lim_b = int(ms.get("bytes_limit", hw.get("total_memory_bytes", 0)) or 0)
-            except Exception:
-                pass
+            except (AttributeError, KeyError, TypeError, ValueError):
+                lim_b = lim_b
         used_gb = max(used_b, peak_b) / (1024.0**3)
         lim_gb = (lim_b / (1024.0**3)) if lim_b > 0 else limit_gb
         util_p = min(100.0, (used_gb / max(0.1, lim_gb)) * 100.0) if used_gb > 0 else 0.0
@@ -722,8 +727,8 @@ def build_dashboard_hardware_telemetry(
                     live_reports.extend(x for x in data["runs"] if isinstance(x, dict))
                 elif "preset" in data:
                     live_reports.append(data)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+            print(f"[hardware_benchmark] Skipping unreadable report: {exc}")
 
     # Scan any local checkpoint hardware_telemetry.json emitted during training runs
     ckpt_root = os.path.join(repo_root, "checkpoints")
@@ -736,8 +741,8 @@ def build_dashboard_hardware_telemetry(
                             tele = json.load(f)
                         if isinstance(tele, dict):
                             live_reports.append(tele)
-                    except Exception:
-                        pass
+                    except (OSError, json.JSONDecodeError, TypeError) as exc:
+                        print(f"[hardware_benchmark] Skipping malformed telemetry line: {exc}")
 
     # Generate analytical sweep across batch sizes (1, 2, 4, 8, 16) with remat False vs True
     sweep_matrix: List[Dict[str, Any]] = []
@@ -771,9 +776,9 @@ def build_dashboard_hardware_telemetry(
         "presets": {
             k: {
                 **v,
-                **estimate_v6_parameter_breakdown(ModelConfigV6(**v)),
+                **estimate_v6_parameter_breakdown(_require_model_config_and_presets()[0](**v)),
             }
-            for k, v in PRESETS_V6.items()
+            for k, v in _require_model_config_and_presets()[1].items()
             if k in ("v6_micro", "v6_small", "v6_compact", "v6_base")
         },
         "recorded_configs": recorded_configs,

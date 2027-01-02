@@ -284,60 +284,10 @@ class SandboxedToolExecutor:
 
     @classmethod
     def _eval_math_ast(cls, node: ast.AST, safe_funcs: Dict[str, Any]) -> Union[int, float]:
-        """Pure recursive AST evaluator with strict resource bounds (no eval())."""
-        if isinstance(node, ast.Expression):
-            return cls._eval_math_ast(node.body, safe_funcs)
-        if isinstance(node, ast.Constant):
-            if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-                return node.value
-            raise ValueError(f"Unsupported constant type: {type(node.value).__name__}")
-        if isinstance(node, ast.UnaryOp):
-            operand = cls._eval_math_ast(node.operand, safe_funcs)
-            if isinstance(node.op, ast.UAdd):
-                return +operand
-            if isinstance(node.op, ast.USub):
-                return -operand
-            raise ValueError(f"Unsupported unary operator: {type(node.op).__name__}")
-        if isinstance(node, ast.BinOp):
-            left = cls._eval_math_ast(node.left, safe_funcs)
-            right = cls._eval_math_ast(node.right, safe_funcs)
-            if isinstance(node.op, ast.Add):
-                val = left + right
-            elif isinstance(node.op, ast.Sub):
-                val = left - right
-            elif isinstance(node.op, ast.Mult):
-                val = left * right
-            elif isinstance(node.op, ast.Div):
-                val = left / right
-            elif isinstance(node.op, ast.FloorDiv):
-                val = left // right
-            elif isinstance(node.op, ast.Mod):
-                val = left % right
-            elif isinstance(node.op, ast.Pow):
-                if abs(right) > cls._MAX_EXPONENT:
-                    raise ValueError(f"Exponent exceeds safe limit ({cls._MAX_EXPONENT})")
-                if abs(left) > 1e12 and abs(right) > 10:
-                    raise ValueError("Base/exponent combination exceeds safe limit")
-                val = left ** right
-            else:
-                raise ValueError(f"Unsupported binary operator: {type(node.op).__name__}")
-            if isinstance(val, (int, float)) and abs(val) > cls._MAX_ABS_VALUE:
-                raise ValueError("Result exceeds safe numeric magnitude")
-            return val
-        if isinstance(node, ast.Call):
-            if not isinstance(node.func, ast.Name) or node.func.id not in safe_funcs:
-                raise ValueError("Unauthorized function call")
-            if node.keywords:
-                raise ValueError("Keyword arguments are not supported in calculator")
-            args = [cls._eval_math_ast(a, safe_funcs) for a in node.args]
-            fn = safe_funcs[node.func.id]
-            if node.func.id == "pow" and len(args) >= 2 and abs(args[1]) > cls._MAX_EXPONENT:
-                raise ValueError(f"Exponent exceeds safe limit ({cls._MAX_EXPONENT})")
-            val = fn(*args)
-            if isinstance(val, (int, float)) and abs(val) > cls._MAX_ABS_VALUE:
-                raise ValueError("Result exceeds safe numeric magnitude")
-            return val
-        raise ValueError(f"Unsafe calculator expression: {type(node).__name__}")
+        """Delegates to UnifiedToolDispatcher's bounded pure-AST evaluator (single source of truth)."""
+        from cerebro_core.tools.unified_tool_dispatcher import UnifiedToolDispatcher
+
+        return UnifiedToolDispatcher._eval_math_ast(node, safe_funcs)
 
     def execute_calculator(self, expression: str) -> str:
         """Safely evaluates arithmetic expressions using a bounded pure-AST interpreter."""
@@ -377,8 +327,8 @@ class SandboxedToolExecutor:
                 payload = json.loads(argument)
                 if isinstance(payload, dict) and "path" in payload:
                     return self.execute_file_write(str(payload["path"]), str(payload.get("content", "")))
-            except Exception:
-                pass
+            except (json.JSONDecodeError, TypeError, ValueError):
+                return "[File Write Error: Expected JSON object with 'path' and 'content']"
             return "[File Write Error: Expected JSON object with 'path' and 'content']"
         elif action == ActionType.CALCULATOR:
             return self.execute_calculator(argument)
@@ -470,7 +420,8 @@ def execute_agentic_tool(tool_str: str, workspace_root: Optional[str] = None) ->
                 content = args.get("content") or args.get("text") or ""
                 return executor.execute_file_write(str(path), str(content))
 
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError, KeyError):
+            # Fall through to prefix/functional action parsing below
             pass
 
     # 1. calc(...)

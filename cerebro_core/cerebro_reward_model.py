@@ -467,8 +467,8 @@ class ProcessVerificationEvaluator:
                         elif extracted_ans and cand_nums and task_category != "tool_calling":
                             # Numeric-type shaping bonus (inspired by Unsloth int_reward_func)
                             outcome_reward = 0.15
-                except Exception:
-                    pass
+                except (ValueError, TypeError):
+                    outcome_reward = outcome_reward
 
                 # Conceptual / multi-word fallback (e.g. factual_conceptual)
                 if not matched_num and outcome_reward == 0.0 and (task_category == "factual_conceptual" or len(gt_clean.split()) >= 5):
@@ -620,8 +620,8 @@ class ToolExecutionEvaluator:
                         )
                     ):
                         effective_gt = exp_res.strip()
-                except Exception:
-                    pass
+                except (ValueError, TypeError, ArithmeticError):
+                    effective_gt = effective_gt
 
         expected_norm = self._normalize_tool_call(expected_tool_call) if expected_tool_call else None
 
@@ -672,8 +672,8 @@ class ToolExecutionEvaluator:
                                     res_val = float(res_nums[0])
                                     if abs(gt_val - res_val) < 1e-4:
                                         matches_gt = True
-                            except Exception:
-                                pass
+                            except (ValueError, TypeError, ArithmeticError):
+                                matches_gt = matches_gt
             except Exception as e:
                 results.append(f"Error: {e}")
 

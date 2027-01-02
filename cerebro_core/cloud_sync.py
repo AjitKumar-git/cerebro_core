@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import math
 import os
 import queue
@@ -34,6 +35,8 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Tuple
 
+logger = logging.getLogger(__name__)
+
 # Prefer IPv4 to avoid hangs on misconfigured DNS64/NAT64 transitions
 _orig_getaddrinfo = socket.getaddrinfo
 def _preferred_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
@@ -42,8 +45,8 @@ def _preferred_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
             res = _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
             if res:
                 return res
-    except Exception:
-        pass
+    except OSError as exc:
+        logger.debug("IPv4 DNS preference fallback for %s: %s", host, exc)
     return _orig_getaddrinfo(host, port, family, type, proto, flags)
 socket.getaddrinfo = _preferred_getaddrinfo
 
@@ -61,8 +64,10 @@ def configure_ssl_resilience() -> None:
             os.environ.setdefault("SSL_CERT_FILE", ca)
             os.environ.setdefault("REQUESTS_CA_BUNDLE", ca)
             os.environ.setdefault("CURL_CA_BUNDLE", ca)
-    except Exception:
-        pass
+    except ImportError:
+        logger.debug("certifi not installed; using system CA bundle")
+    except OSError as exc:
+        logger.debug("Failed to configure certifi CA bundle: %s", exc)
 
 configure_ssl_resilience()
 
@@ -73,8 +78,8 @@ def _get_resilient_ssl_context() -> ssl.SSLContext:
         if env_ca and os.path.exists(env_ca):
             try:
                 return ssl.create_default_context(cafile=env_ca)
-            except Exception:
-                pass
+            except (ssl.SSLError, OSError) as exc:
+                logger.debug("Failed to load CA bundle from %s=%s: %s", env_key, env_ca, exc)
     try:
         import certifi
         return ssl.create_default_context(cafile=certifi.where())
@@ -145,8 +150,8 @@ def _read_token_from_dotenv(env_path: str) -> str:
                     cleaned = val.strip().strip('"').strip("'")
                     if cleaned:
                         return cleaned
-    except Exception:
-        pass
+    except OSError as exc:
+        logger.debug("Failed to read sync token from %s: %s", env_path, exc)
     return ""
 
 
@@ -202,8 +207,8 @@ def bootstrap_tokens_from_website(
                 fd = os.open(tok_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     f.write(sync_tok + "\n")
-            except Exception:
-                pass
+            except OSError as exc:
+                logger.debug("Failed to persist sync token to ~/.bioflo_token: %s", exc)
     if hf_tok:
         os.environ["HF_TOKEN"] = hf_tok
         os.environ["HUGGINGFACE_HUB_TOKEN"] = hf_tok
@@ -242,8 +247,8 @@ def get_sync_token(token: Optional[str] = None, fail_closed: bool = False) -> st
                     t = f.read().strip()
                     if t:
                         return t
-            except Exception:
-                pass
+            except OSError as exc:
+                logger.debug("Failed to read sync token from %s: %s", p, exc)
 
     # Check Google Colab Secrets (userdata)
     try:
@@ -255,18 +260,20 @@ def get_sync_token(token: Optional[str] = None, fail_closed: bool = False) -> st
                     os.environ["BIOFLO_SYNC_TOKEN"] = val
                     os.environ["CEREBRO_SYNC_TOKEN"] = val
                     return val
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Colab secret %s unavailable: %s", key, exc)
         try:
             colab_pair = (userdata.get("BIOFLO_PAIR_CODE") or "").strip()
             if colab_pair:
                 boot = bootstrap_tokens_from_website(pair_code=colab_pair)
                 if boot.get("sync_token"):
                     return boot["sync_token"]
-        except Exception:
-            pass
-    except Exception:
+        except Exception as exc:
+            logger.debug("Colab secret BIOFLO_PAIR_CODE unavailable: %s", exc)
+    except ImportError:
         pass
+    except Exception as exc:
+        logger.debug("Colab userdata lookup failed: %s", exc)
 
     # Check Kaggle Secrets
     try:
@@ -279,10 +286,12 @@ def get_sync_token(token: Optional[str] = None, fail_closed: bool = False) -> st
                     os.environ["BIOFLO_SYNC_TOKEN"] = val
                     os.environ["CEREBRO_SYNC_TOKEN"] = val
                     return val
-            except Exception:
-                pass
-    except Exception:
+            except Exception as exc:
+                logger.debug("Kaggle secret %s unavailable: %s", key, exc)
+    except ImportError:
         pass
+    except Exception as exc:
+        logger.debug("Kaggle secrets lookup failed: %s", exc)
 
     if fail_closed:
         raise ValueError("Missing sync token: set BIOFLO_SYNC_TOKEN, BIOFLO_PAIR_CODE, .env, or ~/.bioflo_token.")
@@ -513,8 +522,8 @@ def pull_checkpoint(
                     total_bytes = int(cr.split("/")[-1])
                 expected_etag = p_resp.headers.get("ETag")
                 expected_md5 = (p_resp.headers.get("X-Cerebro-MD5") or "").strip().lower() or None
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Range probe failed for %s: %s", download_url, exc)
 
         threaded_success = False
         # Default num_workers=1 uses a single atomic HTTP GET (single server inode,
@@ -841,8 +850,8 @@ def _upload_single_chunk(
             err_detail = ""
             try:
                 err_detail = f": {he.read().decode('utf-8', errors='ignore')}"
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to read HTTP error body: %s", exc)
             if attempt == 3:
                 raise RuntimeError(f"HTTP {he.code} {he.reason}{err_detail}") from he
             time.sleep(1.5 * (attempt + 1))
@@ -942,8 +951,8 @@ def push_checkpoint(
         if ".upload." in file_path and os.path.exists(file_path):
             try:
                 os.remove(file_path)
-            except Exception:
-                pass
+            except OSError as exc:
+                logger.debug("Failed to remove staged upload %s: %s", file_path, exc)
         return False
 
     model = normalize_model_name(model)
@@ -1057,8 +1066,8 @@ def push_checkpoint(
         if ".upload." in file_path and os.path.exists(file_path):
             try:
                 os.remove(file_path)
-            except Exception:
-                pass
+            except OSError as exc:
+                logger.debug("Failed to remove staged upload %s: %s", file_path, exc)
 
 
 def is_upload_in_flight(
@@ -1379,8 +1388,8 @@ def _telemetry_worker_loop() -> None:
         fn, kwargs = _TELEMETRY_QUEUE.get()
         try:
             fn(**kwargs)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Background telemetry sync %s failed: %s", getattr(fn, "__name__", fn), exc)
         finally:
             _TELEMETRY_QUEUE.task_done()
 

@@ -23,7 +23,7 @@ if WORKSPACE_ROOT not in sys.path:
     sys.path.insert(0, WORKSPACE_ROOT)
 
 from transformers import AutoTokenizer
-from src.elastic_window import (
+from cerebro_core.elastic_window import (
     build_online_dataset_iterator,
     ElasticBucketBatcher,
     GLOBAL_TELEMETRY,

@@ -50,7 +50,7 @@ except Exception:
     jnp = None
     HAS_JAX = False
 
-from src.v6_config import ModelConfigV6, PRESETS_V6
+from cerebro_core.model_registry import get_model_config_cls, get_presets
 
 
 AI_DETECTOR_PRESET = "v6_micro"
@@ -182,15 +182,18 @@ class AiOriginPrediction:
         }
 
 
-def get_v5_micro_detector_config(max_seq_len: int = 512) -> ModelConfigV6:
-    """Returns the canonical `v5_micro` ModelConfigV6 tuned for fast AI-origin classification."""
-    cfg_dict = dict(PRESETS_V6[AI_DETECTOR_PRESET])
+def get_v5_micro_detector_config(max_seq_len: int = 512) -> Any:
+    """Returns the canonical `v5_micro` model config tuned for fast AI-origin classification."""
+    cfg_cls = get_model_config_cls(required=True)
+    presets = get_presets(required=True)
+    assert cfg_cls is not None and presets is not None
+    cfg_dict = dict(presets[AI_DETECTOR_PRESET])
     cfg_dict["use_selective_loss"] = False
     cfg_dict["use_energy_regularization"] = False
     cfg_dict["use_adaptive_thinking"] = False
     cfg_dict["num_mtp_heads"] = 1
     cfg_dict["sensory_position_steps"] = max(int(cfg_dict.get("sensory_position_steps", 2048)), int(max_seq_len))
-    return ModelConfigV6(**cfg_dict)
+    return cfg_cls(**cfg_dict)
 
 
 def _looks_like_code_or_math(text: str) -> bool:
@@ -702,7 +705,7 @@ def load_v5_tokenizer(tokenizer_path: Optional[str] = None, vocab_size: int = 32
 
     hf_token = None
     try:
-        from src.hf_utils import get_hf_token
+        from cerebro_core.hf_utils import get_hf_token
         hf_token = get_hf_token()
     except Exception:
         hf_token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_HUB_TOKEN")
@@ -786,7 +789,7 @@ def resolve_ai_detector_checkpoint(
         return det_cache
 
     try:
-        from src.cloud_sync import get_sync_token, pull_checkpoint
+        from cerebro_core.cloud_sync import get_sync_token, pull_checkpoint
         tok = get_sync_token(cloud_token)
         # Try dedicated fine-tuned detector slot first
         if pull_checkpoint(det_cache, target_type="best", model=AI_DETECTOR_SYNC_MODEL, url=cloud_url, token=tok) and os.path.exists(det_cache):
@@ -797,8 +800,8 @@ def resolve_ai_detector_checkpoint(
             return base_cache
         if pull_checkpoint(base_cache, target_type="best", model=AI_DETECTOR_PRESET, url=cloud_url, token=tok) and os.path.exists(base_cache):
             return base_cache
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[ai_detector] Cloud checkpoint fallback failed: {exc}", flush=True)
     return None
 
 
@@ -892,8 +895,8 @@ class V5MicroAiDetector:
                         arr = raw_tensors[k]
                         dt = jnp.float32 if k == "classifier.temperature" else target_dtype
                         params[k] = jnp.asarray(arr, dtype=dt)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[ai_detector] Failed loading safetensors shard entry: {exc}", flush=True)
 
         self.config = cfg
         self.params = params

@@ -289,8 +289,9 @@ def estimate_v5_param_count(config: Any) -> int:
     engram_params = 0
     if bool(_cfg_field(config, "use_engram", False)):
         try:
-            from src.v6_config import resolve_engram_layout
-            engram_params = int(resolve_engram_layout(config)["total_params"])
+            from cerebro_core.model_registry import get_engram_layout_resolver
+            _resolver = get_engram_layout_resolver()
+            engram_params = int(_resolver(config)["total_params"]) if _resolver is not None else 0
         except Exception:
             engram_params = 0
     return int(emb_params + sensory_params + core_params + motor_params + engram_params)
@@ -338,8 +339,11 @@ def estimate_v5_peak_hbm(
     else:
         if bool(getattr(config, "use_engram", False)):
             try:
-                from src.v6_config import resolve_engram_layout
-                engram_param_bytes = int(resolve_engram_layout(config)["total_params"]) * bytes_per_tok
+                from cerebro_core.model_registry import get_engram_layout_resolver
+                _resolver = get_engram_layout_resolver()
+                engram_param_bytes = (
+                    int(_resolver(config)["total_params"]) * bytes_per_tok if _resolver is not None else 0
+                )
             except Exception:
                 engram_param_bytes = 0
         total_est_bytes = estimate_v5_param_count(config) * bytes_per_tok

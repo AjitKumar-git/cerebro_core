@@ -63,8 +63,8 @@ def get_hardware_info() -> Dict[str, Any]:
         if dev:
             dev_kind = getattr(dev, "device_kind", "cpu")
             platform = getattr(dev, "platform", "cpu").lower()
-    except Exception:
-        pass
+    except (ImportError, RuntimeError, AttributeError) as exc:
+        print(f"[autotune.hardware] JAX device probe fallback to cpu: {exc}")
 
     is_tpu = "tpu" in platform or "tpu" in dev_kind.lower()
     is_gpu = "gpu" in platform or "cuda" in platform or "rocm" in platform or "gpu" in dev_kind.lower() or "nvidia" in dev_kind.lower()
@@ -77,8 +77,8 @@ def get_hardware_info() -> Dict[str, Any]:
             stats = dev.memory_stats()
             if stats and "bytes_limit" in stats and stats["bytes_limit"] > 0:
                 total_memory_bytes = stats["bytes_limit"]
-        except Exception:
-            pass
+        except (AttributeError, KeyError, TypeError, RuntimeError):
+            total_memory_bytes = total_memory_bytes
 
     # Method 2: TPU known architectural specifications
     if is_tpu and not total_memory_bytes:

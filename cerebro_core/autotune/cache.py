@@ -101,8 +101,8 @@ def load_local_hardware_config(
                         data = json.load(f)
                         if p_key in data and device_signature in data[p_key]:
                             return data[p_key][device_signature]
-            except Exception:
-                pass
+            except (OSError, json.JSONDecodeError, KeyError, TypeError):
+                continue
     return None
 
 

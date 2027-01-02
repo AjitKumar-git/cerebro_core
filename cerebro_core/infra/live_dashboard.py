@@ -168,8 +168,8 @@ def poll_loop(vm: str, zone: str, log_path: str, model: str, interval: int) -> N
                     m_info = (data.get("manifest") or {}).get(f"{model}_latest")
                     with LOCK:
                         STATE["bioflo"] = m_info
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[live_dashboard] bioflo status poll failed: {exc}", flush=True)
         bioflo_tick += 1
         time.sleep(interval)
 

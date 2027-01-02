@@ -44,9 +44,21 @@ class _V6LiteEngine:
         import jax.numpy as jnp
         import numpy as np
         from cerebro_core.sync.website_ckpt_sync import _read_bare_bf16_safetensors
-        from src.v6_config import ModelConfigV6, PRESETS_V6
-        from src.jax.v6_model import init_params_v6, v6_full_forward_jax
-        from src.jax.growable_engram import EngramShardSpec, GROWABLE_SHARD_SEEDS
+        from cerebro_core.model_registry import (
+            get_engram_shard_spec,
+            get_forward_fn,
+            get_init_params_fn,
+            get_model_config_cls,
+            get_presets,
+        )
+
+        ModelConfigV6 = get_model_config_cls(required=True)
+        PRESETS_V6 = get_presets(required=True)
+        init_params_v6 = get_init_params_fn(required=True)
+        v6_full_forward_jax = get_forward_fn(required=True)
+        EngramShardSpec, GROWABLE_SHARD_SEEDS = get_engram_shard_spec()
+        assert ModelConfigV6 is not None and PRESETS_V6 is not None
+        assert init_params_v6 is not None and v6_full_forward_jax is not None
 
         raw_t, meta = _read_bare_bf16_safetensors(checkpoint_path)
         self.meta: Dict[str, Any] = dict(meta or {})
@@ -172,7 +184,9 @@ class CerebroSpheroidLM(LM):
         self.family = resolved_family
 
         if self.family == "v6":
-            from src.byte_tokenizer import ByteTokenizerV6
+            from cerebro_core.model_registry import get_tokenizer_cls
+            ByteTokenizerV6 = get_tokenizer_cls(required=True)
+            assert ByteTokenizerV6 is not None
             self.engine = _V6LiteEngine(
                 checkpoint_path=checkpoint_path,
                 preset=preset,
@@ -185,8 +199,10 @@ class CerebroSpheroidLM(LM):
             self.eos_id = int(getattr(self.tokenizer, "eos_token_id", 257))
             self._max_length = self.engine.seq_len
         else:
-            from src.corpus import build_tokenizer
-            from src.jax.eval_runtime import JAXCerebroEngine
+            from cerebro_core.corpus import build_tokenizer
+            from cerebro_core.model_registry import get_eval_engine_cls
+            JAXCerebroEngine = get_eval_engine_cls(required=True)
+            assert JAXCerebroEngine is not None
             self.engine = JAXCerebroEngine.from_checkpoint(
                 checkpoint_path,
                 default_preset="v6_small",

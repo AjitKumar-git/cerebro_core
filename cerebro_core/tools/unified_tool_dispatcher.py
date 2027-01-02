@@ -610,7 +610,8 @@ class UnifiedToolDispatcher:
                 fn = obj.get("name") or obj.get("function", "")
                 arguments = obj.get("arguments") or obj.get("parameters", {})
                 return self.dispatch_call(fn, arguments)
-            except Exception:
+            except (json.JSONDecodeError, TypeError, ValueError, KeyError):
+                # Fall through to prefix/functional action parsing below
                 pass
 
         # Check functional syntax: calc(...) or python(...)

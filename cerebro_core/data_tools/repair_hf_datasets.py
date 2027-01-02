@@ -32,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from src.hf_utils import get_hf_token  # noqa: E402
+from cerebro_core.hf_utils import get_hf_token  # noqa: E402
 
 DEEPSFT_REPO = "AjitKumar-Bio/DeepSFT"
 FRONTIER_REPO = "AjitKumar-Bio/cerebro-spheroid-v5-frontier-reasoning-tools-100k"

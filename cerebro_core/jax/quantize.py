@@ -99,18 +99,23 @@ def save_int8_checkpoint(
     src_ckpt_path: str,
     out_ckpt_path: str,
     compresslevel: int = 6,
+    load_raw_fn: Optional[Any] = None,
+    serialize_meta_fn: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Loads any V5 checkpoint, quantizes 2D+ weights to INT8, and writes a `.safetensors.zip` bundle."""
+    """Loads any checkpoint, quantizes 2D+ weights to INT8, and writes a `.safetensors.zip` bundle."""
     from safetensors.numpy import save as st_save
-    from src.jax.checkpoint import _serialize_meta_dict, load_raw_checkpoint_dict
+    from cerebro_core.model_registry import get_checkpoint_op
 
-    ckpt = load_raw_checkpoint_dict(src_ckpt_path)
+    _load_raw = load_raw_fn or get_checkpoint_op("load_raw_checkpoint_dict", required=True)
+    _serialize_meta = serialize_meta_fn or get_checkpoint_op("serialize_meta_dict", required=True)
+
+    ckpt = _load_raw(src_ckpt_path)
     state = ckpt.get("model_state") or ckpt.get("params") or ckpt.get("state_dict") or ckpt
     q_state, stats = quantize_state_int8(state)
 
     meta = {k: v for k, v in ckpt.items() if k not in ("model_state", "params", "state_dict", "_checkpoint_format")}
     meta["quantization"] = "int8_per_row"
-    st_bytes = st_save(q_state, metadata=_serialize_meta_dict(meta))
+    st_bytes = st_save(q_state, metadata=_serialize_meta(meta))
 
     manifest = {
         "format": "cerebro_v5_int8_bundle",

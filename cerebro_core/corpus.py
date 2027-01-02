@@ -556,8 +556,8 @@ def build_tokenizer(name: str = "llama"):
                 tok.pad_token_id = 0
             tok.model_max_length = 100_000
             return tok
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"⚠️ [corpus] Local tokenizer load failed, falling back: {exc}")
 
     # 2. Remote LLaMA 32k fallback
     for cand in ["huggyllama/llama-7b", "openlm-research/open_llama_7b", "TinyLlama/TinyLlama-1.1B-Chat-v1.0"]:
@@ -864,8 +864,8 @@ def is_valid_tool_call(tc: str) -> bool:
             obj = json.loads(clean_s)
             if isinstance(obj, dict) and ("name" in obj or "function" in obj or "tool" in obj):
                 return True
-        except Exception:
-            pass
+        except (ValueError, TypeError, json.JSONDecodeError):
+            return False
 
     return False
 

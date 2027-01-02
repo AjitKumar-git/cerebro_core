@@ -21,7 +21,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from src.identity_sanitizer import (
+from cerebro_core.identity_sanitizer import (
     is_identity_contaminated,
     sanitize_conversation_turn,
     purge_dataset,
@@ -42,8 +42,8 @@ def purge_jsonl_file(file_path: str, inplace: bool = True) -> Dict[str, Any]:
             if line_str:
                 try:
                     records.append(json.loads(line_str))
-                except Exception:
-                    pass
+                except json.JSONDecodeError:
+                    continue
 
     total_in = len(records)
     if total_in == 0:

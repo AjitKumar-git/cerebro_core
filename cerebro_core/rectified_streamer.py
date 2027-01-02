@@ -523,8 +523,8 @@ class RectifiedContiguousPretrainStreamer:
                     seed_val = (self.shuffle_seed + domain_offset + epoch * 7919 + consecutive_failures * 313) & 0x7FFFFFFF
                     try:
                         ds = ds.shuffle(seed=seed_val, buffer_size=self.shuffle_buffer)
-                    except Exception:
-                        pass
+                    except (AttributeError, TypeError, ValueError) as exc:
+                        print(f"⚠️ [Streamer] Shuffle skipped for {repo_id}: {exc}", flush=True)
 
                 yielded_any = False
                 for row in ds:
@@ -621,8 +621,8 @@ class RectifiedContiguousPretrainStreamer:
                     seed_val = (self.shuffle_seed + 4242 + epoch * 7919 + consecutive_failures * 313) & 0x7FFFFFFF
                     try:
                         ds = ds.shuffle(seed=seed_val, buffer_size=self.shuffle_buffer)
-                    except Exception:
-                        pass
+                    except (AttributeError, TypeError, ValueError) as exc:
+                        print(f"⚠️ [Streamer] Shuffle skipped for {repo_id}: {exc}", flush=True)
                 yielded_any = False
                 for row in ds:
                     if not self.running:
@@ -1018,8 +1018,8 @@ class RectifiedContiguousPretrainStreamer:
             print(f"❌ [Streamer Fatal] Background prefetch loop encountered error: {e}")
             try:
                 self.batch_queue.put({"error": e}, block=False)
-            except Exception:
-                pass
+            except queue.Full:
+                return
 
     def __iter__(self):
         return self

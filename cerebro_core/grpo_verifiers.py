@@ -693,17 +693,17 @@ class MultiDomainTaskVerifier:
                 for m in re.findall(r"(\[[^\[\]]*\]|\{[^\{\}]*\}|\([^\(\)]*\))", visible):
                     try:
                         parsed_cands.append(ast.literal_eval(m))
-                    except Exception:
-                        pass
+                    except (ValueError, SyntaxError):
+                        continue
                 if not parsed_cands and visible.splitlines():
                     try:
                         parsed_cands.append(ast.literal_eval(visible.splitlines()[-1].strip()))
-                    except Exception:
-                        pass
+                    except (ValueError, SyntaxError):
+                        continue
                 if parsed_cands and parsed_cands[-1] == exp_obj:
                     matched = True
-            except Exception:
-                pass
+            except (ValueError, SyntaxError):
+                matched = False
 
             if not matched:
                 exp_num = _parse_numeric_value(expected)

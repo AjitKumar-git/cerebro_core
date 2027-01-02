@@ -62,8 +62,9 @@ def _resolve_engine_split_by(
             engram_params = 0
             if use_eg:
                 try:
-                    from src.v6_config import resolve_engram_layout
-                    engram_params = int(resolve_engram_layout(model_config)["total_params"])
+                    from cerebro_core.model_registry import get_engram_layout_resolver
+                    _resolver = get_engram_layout_resolver()
+                    engram_params = int(_resolver(model_config)["total_params"]) if _resolver is not None else 1
                 except Exception:
                     engram_params = 1
             dt_l = str(dtype or "auto").lower()
@@ -82,8 +83,8 @@ def _resolve_engine_split_by(
                 opt_memory_mode=opt_memory_mode,
             ):
                 return "dp"
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[autotune.engine] Auto DP split check failed, defaulting to shells: {exc}")
         return "shells"
     return "none"
 
@@ -1138,19 +1139,19 @@ class AutoTuner:
             try:
                 from cerebro_core.autotune.adapters.v5 import clear_v5_adapter_cache
                 clear_v5_adapter_cache()
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[autotune.engine] clear_v5_adapter_cache skipped: {exc}")
             try:
                 import jax
                 if hasattr(jax, "clear_caches"):
                     jax.clear_caches()
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[autotune.engine] jax.clear_caches skipped: {exc}")
             try:
                 import gc
                 gc.collect()
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[autotune.engine] gc.collect skipped: {exc}")
 
         if verbose:
             print("\n" + "=" * 92)

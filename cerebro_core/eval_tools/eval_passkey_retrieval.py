@@ -23,9 +23,8 @@ if WORKSPACE_ROOT not in sys.path:
     sys.path.insert(0, WORKSPACE_ROOT)
 
 import jax
-from src.corpus import build_tokenizer
-from src.jax.checkpoint import discover_latest_checkpoint
-from src.jax.eval_runtime import JAXCerebroEngine
+from cerebro_core.corpus import build_tokenizer
+from cerebro_core.model_registry import get_checkpoint_op, get_eval_engine_cls
 
 FILLER_SENTENCES = [
     "The sky above the port was the color of television, tuned to a dead channel.",
@@ -211,6 +210,8 @@ def evaluate_passkey_matrix(
 
 def main():
     parser = argparse.ArgumentParser(description="Evaluate passkey retrieval on CerebroSpheroid V5 (Pure JAX).")
+    discover_latest_checkpoint = get_checkpoint_op("discover_latest_checkpoint", required=True)
+    assert discover_latest_checkpoint is not None
     default_ckpt = discover_latest_checkpoint(os.path.join(WORKSPACE_ROOT, "checkpoints"))[0] or "checkpoints/v5_micro_latest.safetensors"
     parser.add_argument("--checkpoint", type=str, default=default_ckpt, help="Path to .safetensors, .safetensors.zip, or .pt checkpoint")
     parser.add_argument("--lengths", type=str, default="256,512,1024,2048,4096", help="Comma-separated context lengths")
@@ -233,6 +234,8 @@ def main():
         sys.exit(1)
 
     print(f"⚙️ Loading JAX model checkpoint: {ckpt_path} on {jax.default_backend().upper()}...")
+    JAXCerebroEngine = get_eval_engine_cls(required=True)
+    assert JAXCerebroEngine is not None
     engine = JAXCerebroEngine.from_checkpoint(
         ckpt_path,
         default_preset="v6_small",
